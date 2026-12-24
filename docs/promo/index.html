@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>Tripwire promo</title>
+<link rel="stylesheet" href="node_modules/@fontsource/line-seed-jp/400.css">
+<link rel="stylesheet" href="node_modules/@fontsource/line-seed-jp/700.css">
+<link rel="stylesheet" href="node_modules/@fontsource/line-seed-jp/800.css">
+<link rel="stylesheet" href="node_modules/@fontsource/m-plus-1-code/500.css">
+<style>
+  body { margin: 0; background: #000; overflow: hidden; }
+  svg { display: block; width: 1920px; height: 1080px; }
+  text { font-family: "LINE Seed JP"; font-weight: 700; white-space: pre; font-feature-settings: "palt"; }
+  text.m { font-family: "M PLUS 1 Code"; font-weight: 500; font-feature-settings: normal; }
+</style>
+<div id="stage"></div>
+<script src="scenes.js"></script>
+<script>
+  // ブラウザで直接開くと再生、?t=秒 で静止画。render.mjs は window.draw(t) を呼ぶ。
+  const stage = document.getElementById('stage');
+  window.draw = t => { stage.innerHTML = frame(t); };
+  const q = new URLSearchParams(location.search);
+  if (q.has('t')) draw(+q.get('t'));
+  else if (!q.has('render')) {
+    const s = performance.now();
+    (function loop() { draw(((performance.now() - s) / 1000) % DURATION); requestAnimationFrame(loop); })();
+  }
+</script>
+</html>
