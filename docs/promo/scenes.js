@@ -1,280 +1,239 @@
-// 時刻 t（秒）だけから 1 フレーム分の SVG を作る。状態を持たないので、どのフレームからでも描ける。
-const DURATION = 84;
-const INK = '#15201D', SIG = '#FF4A1C', BG = '#E4EAE6', MID = '#6F7F79', YEL = '#FFD23F';
+// 場面ごとの演技。引数 t はその場面が始まってからの秒数、D は場面の長さ。
+// 台詞も字幕もなし。文字が出るのは最後のロゴと URL だけ。
+const cam = (x, y, z, c) => g(`translate(960 540) scale(${z.toFixed(4)}) translate(${n1(-x)} ${n1(-y)})`, c);
+const walk = t => t * 13;
 
-// ---- 道具 ----
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const out = p => 1 - Math.pow(1 - p, 4);
-const inout = p => (p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
-const back = p => 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2);
-const k = (t, a, d = .5, e = out) => e(clamp((t - a) / d));
-const lerp = (a, b, p) => a + (b - a) * p;
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const rect = (x, y, w, h, f, extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" ${extra}/>`;
-const circ = (x, y, r, f) => `<circle cx="${x}" cy="${y}" r="${Math.max(0, r)}" fill="${f}"/>`;
-const g = (tr, c, op = 1) => `<g transform="${tr}" opacity="${op}">${c}</g>`;
+// 画面（開発者のモニター）の中身
+const mHero = (x, y = 272, r = 0, o) => at(x, y, hero(o), .5, r);
+const mFlag = at(500, 272, flag(0, 0), .5);
+const codeScr = (t, v = 60) => rect(0, 0, 560, 340, '#1B2430') + Array.from({ length: 26 }, (_, i) => {
+  const y = 20 + i * 30 - (t * v) % 30, j = i + Math.floor(t * v / 30), a = 24 + Math.floor(rnd(j) * 4) * 32;
+  return y > 340 ? '' : rect(a, y, 50 + rnd(j + 1) * 90, 13, '#9B78EA', 6) + rect(a + 160, y, 40 + rnd(j + 2) * 150, 13, rnd(j + 5) > .5 ? '#7CC7E8' : '#8FE0CF', 6);
+}).join('');
 
-function tx(x, y, s, size, o = {}) {
-  return `<text x="${x}" y="${y}" font-size="${size}" fill="${o.fill || INK}" text-anchor="${o.a || 'start'}" opacity="${o.op ?? 1}"`
-    + ` ${o.m ? 'class="m"' : `style="font-weight:${o.w || 800}"`}>${o.raw ? s : esc(s)}</text>`;
-}
-let clipId = 0;
-const clip = (x, y, w, h, c, rx = 0) => {
-  const id = 'c' + clipId++;
-  return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/></clipPath><g clip-path="url(#${id})">${c}</g>`;
-};
-// 見出し: 行の下から持ち上がって出る
-function head(t, at, x, y, s, size, o = {}) {
-  if (t < at) return '';
-  const p = k(t, at, .55);
-  return clip(0, y - size * 1.05, 1920, size * 1.4, tx(x, y + (1 - p) * size * 1.3, s, size, o));
-}
-// ワイヤー: pull があればその点で引っ張られ、なければ tau 秒前に弾かれた弦として揺れる
-function wire(x1, x2, y, o = {}) {
-  const c = o.c || SIG, w = o.w || 9;
-  let d = `M${x1} ${y}`;
-  if (o.pull && o.pull.d > .5) d += `L${o.pull.x} ${y + o.pull.d}L${x2} ${y}`;
-  else {
-    const tau = o.tau ?? 9, A = tau >= 0 && tau < 3 ? (o.amp ?? 26) * Math.exp(-3.2 * tau) * Math.cos(2 * Math.PI * 11 * tau) : 0;
-    for (let i = 1; i <= 48; i++) { const u = i / 48; d += `L${lerp(x1, x2, u).toFixed(1)} ${(y + A * Math.sin(Math.PI * u)).toFixed(1)}`; }
-  }
-  return `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round"/>`;
-}
+const V = {};
 
-// ---- ロゴ（docs/branding/logo.svg と同じ形） ----
-const LETTERS = [
-  '<path d="M20 62V165A25 25 0 0 0 45 190H60M0 110H60"/>',
-  '<path d="M92 200V100M92 150A40 40 0 0 1 132 110H142"/>',
-  null,
-  '<path d="M214 248V100"/><circle cx="254" cy="150" r="40"/>',
-  '<path d="M328 100V154A28 36 0 0 0 384 154V112M384 154A28 36 0 0 0 440 154V100"/>',
-  null,
-  '<path d="M524 200V100M524 150A40 40 0 0 1 564 110H574"/>',
-  '<path d="M596 153H666M676 153H666V150A40 40 0 1 0 654.3 178.3"/>',
-];
-// 支柱（i の縦棒）→ 点 → ワイヤー → 残りの文字、の順に組み上がる
-function logo(t, at, x, y, s, ink) {
+// ---- 1. 開発の日々 ----
+V.build = t => {
   let c = '';
-  for (const px of [172, 482]) {
-    c += `<path d="M${px} 200V${200 - 100 * k(t, at, .4)}" stroke="${ink}" stroke-width="20" fill="none"/>`;
-    if (t > at + .3) c += circ(px, 62, 14 * k(t, at + .3, .35, back), ink);
-  }
-  const p = k(t, at + .6, .4, inout);
-  if (p > 0) c = wire(172, 172 + 310 * p, 62, { w: 7, tau: t - at - 1, amp: 16 }) + c;
-  LETTERS.forEach((l, i) => {
-    if (!l) return;
-    const q = k(t, at + 1 + Math.abs(i - 3.5) * .07, .5);
-    if (q > 0) c += `<g fill="none" stroke="${ink}" stroke-width="20" transform="translate(0 ${(1 - q) * 40})" opacity="${q}">${l}</g>`;
-  });
-  return g(`translate(${x} ${y}) scale(${s})`, c);
+  for (let i = 0; i < 6; i++) { const a = .5 + i * .5; if (t > a) c += at(290 + i * 42, 272 - (i % 3) * 42 - (1 - k(t, a, .25)) * 60, rect(-20, -40, 40, 40, i % 2 ? '#3E9C92' : '#F0766B', 6)); }
+  return cam(lerp(860, 1180, inout(clamp(t / 3.4))), lerp(540, 500, clamp(t / 3.4)), lerp(1, 1.25, inout(clamp(t / 3.4))), room(t, 1, { dev: dev(t, { arm: 'type' }), scr: mini(t, { in: mHero(110) + c }) }));
+};
+// モニターの裏から、悔しそうなヤツがちらり
+const peek = (t, a, d) => at(1640, 520 - 185 * k(t, a, .3, back) * (1 - k(t, a + d, .25)), imp(t, { mood: 'mad', look: -1 }));
+V.bug1 = t => {
+  const fx = k(t, 2.4, .4, back), bad = t < 2.4;
+  return cam(1180, 480, 1.25, room(t, 1, { behind: peek(t, 3, .8),
+    dev: dev(t, { arm: t < .5 ? 'type' : t < 1.1 ? 'fist' : t < 2.7 ? 'type' : 'fist', eye: t < .5 ? 'open' : t < 1.1 ? 'wide' : bad ? 'open' : 'happy', mouth: t < .5 ? 'smile' : bad ? 'flat' : 'grin' }),
+    scr: mini(t, { scroll: 0, in: mHero(200, 272 - 55 * Math.sin(Math.PI * fx) - (bad && t > .4 ? 110 : 0) * 0 - (t > .4 ? 55 * (1 - fx) : 0), t > .4 ? 180 * (1 - fx) : 0, bad ? {} : { happy: 1 }) }),
+    over: t < 1.4 ? pop(t, .5, 930, 340, '!', 130) : '' }));
+};
+V.bug2 = t => {
+  const bad = t > .4 && t < 1.9;
+  return cam(1180, 480, 1.25, room(t, 1, { behind: peek(t, 2.5, .7),
+    dev: dev(t, { arm: t < .9 && bad ? 'fist' : t < 2 ? 'type' : 'fist', eye: bad && t < .9 ? 'wide' : t < 1.9 ? 'open' : 'happy', mouth: t < 1.9 ? 'flat' : 'grin' }),
+    scr: mini(t, { in: (bad ? [0, 1, 2, 3].map(i => at(200 + i * 62 + Math.sin(t * 40 + i) * 5, 272 - i * 34, hero(), .5 + i * .12, Math.sin(t * 30 + i) * 8, .85)).join('') : mHero(200, 272, 0, t > 1.9 ? { happy: 1 } : {})) }),
+    over: t < 1.2 ? pop(t, .5, 930, 340, '!', 130) : '' }));
+};
+V.clear = t => cam(1180, 480, 1.25, room(t, 1, {
+  dev: dev(t, { arm: t > 1.7 ? 'up' : 'rest', eye: t > 1.7 ? 'happy' : 'wide', mouth: t > 1.7 ? 'grin' : 'flat' }),
+  scr: mini(t, { scroll: Math.min(t, 1.7) * 300, in: at(560 - 90 * k(t, .7, 1, lin), 272, flag(0, 0), .5) + mHero(120 + 330 * k(t, .3, 1.4, lin), 272 - Math.abs(Math.sin(t * 7)) * 34, 0, t > 1.7 ? { happy: 1 } : {}) }),
+  over: confetti(t - 1.7, 1510, 420, 50) }));
+// リリース。窓の外へ飛んでいく
+const pack = (s, r = 0) => at(0, 0, rect(-70, -70, 140, 140, '#9FEBDD', 20, 'stroke="#15201D" stroke-width="7"') + at(0, 44, hero({ happy: 1 }), .8), s, r);
+V.release = t => {
+  const p = clamp((t - 1) / 1.7), e = inout(p), x = lerp(1510, 735, e), y = lerp(430, 320, e) - Math.sin(Math.PI * e) * 230, d = clamp((t - 2.6) / 1.2);
+  return cam(lerp(1180, 900, inout(clamp(t / 2))), lerp(480, 500, clamp(t / 2)), lerp(1.25, 1.1, clamp(t / 2)), room(t, 1 - d * .55, {
+    dev: dev(t, { arm: t < .6 ? 'fist' : t < .9 ? 'rest' : 'up', eye: 'happy', mouth: 'grin', look: t > 1.4 ? -8 : 5 }), scr: rect(0, 0, 560, 340, '#26312F') + (t < 1 ? g('translate(280 170)', pack(1 + .1 * Math.sin(t * 18))) : ''),
+    over: t >= 1 && p < 1 ? Array.from({ length: 6 }, (_, i) => { const q = inout(clamp(p - .04 * (i + 1))); return circ(lerp(1510, 735, q), lerp(430, 320, q) - Math.sin(Math.PI * q) * 230, 16 - i * 2, '#fff', 'opacity=".7"'); }).join('') + at(x, y, pack(lerp(1.1, .3, e), e * 360)) : '' }));
+};
+const zzz = t => [0, 1, 2].map(i => { const u = (t * .45 + i / 3) % 1; return at(250 + u * 90 + Math.sin(u * 9) * 14, 640 - u * 210, glyph(0, 0, 'z', 40 + u * 44, '#fff'), 1, 0, Math.min(u * 4, 1 - u)); }).join('');
+V.sleep = t => cam(lerp(700, 560, inout(clamp(t / 4))), 520, lerp(1.1, 1.5, inout(clamp(t / 4))), room(t, 0, { bed: {}, over: zzz(t) + clip(606, 176, 248, 288, at(690, 640 - 150 * k(t, 2.5, .7), impEyes(t), .95)),
+  win: at(690, 640 - 150 * k(t, 2.5, .7), imp(t, { mood: 'sly', look: -1 }), .95) }));
+
+// ---- 2. ヤツ ----
+V.night = (t, D) => {
+  // 左の屋根 → まんなかの屋根 → 煙突へ
+  let x, y, o = { walk: walk(t) };
+  const jump = (a, d, x0, y0, x1, y1, h) => { const p = clamp((t - a) / d); x = lerp(x0, x1, p); y = lerp(y0, y1, p) - Math.sin(Math.PI * p) * h; o = { arm: 'up' }; };
+  if (t < 1.5) { x = lerp(120, 420, t / 1.5); y = 640; }
+  else if (t < 2.1) jump(1.5, .6, 420, 640, 720, 570, 150);
+  else if (t < 3.1) { x = lerp(720, 920, t - 2.1); y = 570; }
+  else if (t < 4.5) { x = 920; y = 570; o = { look: t < 3.6 ? -1 : t < 4 ? 1 : .1, mood: t < 4 ? 'sly' : 'laugh', arm: 'sneak' }; }
+  else if (t < 5) jump(4.5, .5, 920, 570, 1102, 508, 130);
+  else { x = 1102; y = 508 + 260 * Math.pow(clamp((t - 5) / .4), 2); o = { arm: 'up', mood: 'laugh' }; }
+  const f = at(x, y, imp(t, o)), chim = rect(1060, 534, 84, 36, '#2B3574') + rect(1048, 508, 108, 26, '#36428A');
+  const z = 1 + .45 * k(t, 2.2, 1.2, inout);
+  return cam(lerp(960, 960, 1), lerp(540, 500, (z - 1) / .45), z, town(t, { in: t < 5 ? f : clip(0, 0, 1920, 508, f) + chim }));
+};
+// 舞台裏でのいたずら。どこから入ったかは、まだ見せない
+function prank(t, D, n, intro) {
+  const T = (t - intro) / (D - intro), show = intro ? k(t, intro, .5, lin) : 1, gone = clamp((T - .86) / .12), done = T > .55;
+  const w = T < .55 ? T / .55 : 1, lift = i => clamp((T - .3 - i * .05) / .14);
+  const planks = Array.from({ length: n }, (_, i) => { const p = lift(n - 1 - i); return { x: p * (i % 2 ? 260 : -260), y: -Math.sin(Math.PI * p) * 230 + p * p * 10, r: p * 300 * (i % 2 ? 1 : -1), op: 1 - clamp((p - .7) / .3) }; });
+  const x = T > .8 ? TILE - (T - .8) * 900 : TILE;
+  const bolt = T > .5 && T < .8 ? at(TILE + 60, 660 + 160 * k(T, .5, .12, p => p * p), circ(0, 0, 11, '#D7E0DD')) : '';
+  const body = T < 0 ? '' : at(x, FLOOR, imp(t, { arm: done ? (T > .8 ? 'sneak' : 'rub') : 'up', tool: !done, mood: done ? 'laugh' : 'sly', walk: T > .8 ? walk(t) : null, flip: T > .8, look: .3 }), 1, 0, show * (1 - gone));
+  const eyes = t < intro + .3 ? at(TILE, FLOOR, impEyes(t + .3), 1, 0, k(t, .5, .2)) : '';
+  const z = intro ? 1.15 + .35 * k(t, .3, 1.8, inout) : 1.35;
+  return cam(960, 540 + (z - 1) * 420, z, app(t, { night: 1, planks, tile: { loose: done, rot: done ? 4 + Math.sin(t * 30) * 2 * clamp(.8 - T) : Math.sin(t * 40) * w * 1.2 }, front: bolt + eyes + body }));
 }
+V.prank1 = (t, D) => prank(t, D, 0, 1.6);
+V.prank2 = (t, D) => prank(t, D, 1, 0); V.prank3 = (t, D) => prank(t, D, 2, 0); V.prank4 = (t, D) => prank(t, D, 3, 0);
+V.play = t => userRoom(t, 'happy');
+V.shock1 = V.shock2 = t => cam(960, 540, 1 + .12 * k(t, 0, .25), userRoom(t, 'wide'));
 
-// ---- ミニゲーム（1920x1080 の座標で描く） ----
-const GROUND = 800;
-function hero(x, y, sq = 0) {
-  return g(`translate(${x} ${y}) scale(${1 + sq} ${1 - sq})`,
-    rect(-55, -110, 110, 110, YEL, 'rx="22"') + rect(4, -78, 12, 28, INK, 'rx="6"') + rect(32, -78, 12, 28, INK, 'rx="6"'));
+function fall(t, D) {
+  const tf = D * .42, f = Math.max(0, t - tf), x = lerp(TILE - 520 * Math.min(1, D / 2.2), TILE, clamp(t / tf));
+  const hang = .16, ff = Math.max(0, f - hang);
+  return cam(960, 540, 1.04, app(t, { tile: { loose: 1, dy: f ? 1500 * f * f : 0, rot: f ? 260 * f : 3 },
+    heroX: x, heroY: f ? 1500 * ff * ff : -Math.abs(Math.sin(t * 8)) * 40, heroR: ff * 160, heroO: f ? { scared: 1 } : { happy: 1 } }));
 }
-function world(scroll) {
-  let c = rect(0, 0, 1920, 1080, '#C9DFE0');
-  for (let i = -1; i < 7; i++) {
-    const x = i * 420 - ((scroll * .3) % 420);
-    c += `<path d="M${x} ${GROUND}L${x + 210} ${560 + ((i + 9) % 2) * 60}L${x + 420} ${GROUND}Z" fill="#AFCDCB"/>`;
-  }
-  c += rect(0, GROUND, 1920, 280, '#2E5A50');
-  for (let i = -1; i < 14; i++) c += rect(i * 160 - (scroll % 160), GROUND, 80, 22, '#4C8272');
-  return c;
+for (const n of [1, 2, 3, 4, 5]) V['fall' + n] = fall;
+
+// ---- 3. 原因がわからない ----
+V.report = t => {
+  const s = t > 1.2, z = 1.2 + .35 * k(t, 1.3, .3);
+  return cam(lerp(1080, 1030, k(t, 1.3)), lerp(480, 395, k(t, 1.3)), z, room(t, 1, { dev: dev(t, { arm: s ? 'head' : 'cup', eye: s ? 'wide' : 'happy', mouth: s ? 'o' : 'smile', sweat: s }), scr: mini(t, { in: mHero(200, 272, 0, { happy: 1 }) }), over: report(t, 1.2, 1120, 190) }));
+};
+// 手元では再現しない
+V.norepro = t => {
+  const r = u => mini(u, { scroll: u * 260, in: mFlag + mHero(60 + 400 * clamp(u / 1.3), 272 - Math.abs(Math.sin(u * 8)) * 30, 0, { happy: 1 }) });
+  return cam(1200, 470, 1.35, room(t, 1, { dev: dev(t, { arm: t % 1.5 < .3 ? 'type' : 'rest', eye: 'worry', mouth: 'flat', tilt: t > 1.5 ? 12 : 0 }), scr: r(t % 1.5), over: pop(t, 1.5, 960, 320, '?', 130) + pop(t, 2.8, 1070, 260, '?', 100) }));
+};
+V.code = t => cam(1160, 470, 1.35 + t * .03, room(t, 1, { dev: dev(t, { arm: t > 2.6 ? 'head' : 'type', eye: 'worry', look: 5 + Math.sin(t * 7) * 6, lookY: Math.sin(t * 3) * 4, mouth: t > 2.6 ? 'wavy' : 'flat', sweat: t > 1.6 }), scr: codeScr(t, 260),
+  over: [[1, 940, 320, 120], [1.6, 830, 400, 90], [2.2, 1060, 260, 100], [2.8, 760, 300, 120], [3.2, 960, 200, 90]].map(a => pop(t, a[0], a[1], a[2], '?', a[3])).join('') }));
+
+// 応急処置。板を打ちつけるだけ
+function patch(t, D, n) {
+  const T = t / D, on = T > .3, hit = T > .38 ? Math.abs(Math.sin((T - .38) * Math.PI * 3 / .5)) : 0, y = DECK - 8 - (n - 1) * 17;
+  const planks = Array.from({ length: n - 1 }, () => ({}));
+  if (on) planks.push({});
+  const hx = TILE + 60, hammer = line('M0 0L-60 -90', WOOD, 18) + at(-60, -90, rect(-46, -24, 92, 48, '#B9C6C9', 8), 1, -34);
+  const h = T < .3 ? hand(TILE + 100, lerp(-100, y, out(T / .3)), rect(-215, -14, 230, 26, WOOD, 5)) : T < .92 ? hand(hx + 50, y - 20 - hit * 110, hammer) : hand(hx + 50, y - 20 - 900 * (T - .92) / .08);
+  const im = T > .38 && T < .9 && hit < .25 ? [-1, 0, 1].map(i => line(`M${TILE + i * 90} ${y - 50}l${i * 30} -44`, '#fff', 10)).join('') : '';
+  return cam(960, 520, 1.25, app(t, { planks, tile: { rot: 3, loose: 1 }, over: im + h }));
 }
-const hop = lt => { const u = (lt % 1) / .6; return u < 1 ? 4 * u * (1 - u) * 120 : 0; };
-const hud = (y, score, bad) => tx(80, y, 'SCORE', 44, { fill: INK }) + tx(268, y, score, 64, { fill: bad ? SIG : INK });
+for (const n of [1, 2, 3, 4]) V['patch' + n] = (t, D) => patch(t, D, n);
+V.relief = t => cam(1000, 500, 1.4, room(t, 1, { dev: dev(t, { arm: 'rest', eye: 'closed', mouth: 'smile', headY: 8 * k(t, .4), tired: 1 }), scr: mini(t, { in: mHero(200, 272, 0, { happy: 1 }) }), over: t > .5 ? at(1050 + t * 40, 590, circ(0, 0, 18, '#fff') + circ(26, -10, 24, '#fff') + circ(56, 2, 16, '#fff'), .8 + t * .3, 0, clamp(2 - t)) : '' }));
+// 繰り返すたびに、報告が増えて開発者がやつれていく
+const tired = n => t => cam(1010, 402, 1.4 + n * .1, room(t, 1 - n * .12, { dev: dev(t, { arm: 'head', eye: n > 1 ? 'worry' : 'wide', mouth: n > 2 ? 'wavy' : 'o', tired: n, sweat: 1, tilt: n * 4 }), scr: codeScr(t, 0),
+  over: Array.from({ length: n }, (_, i) => report(t, .15 + i * .18, 1120 - i * 230 * (n > 1), 200 + (i % 2) * 40, n > 1 ? .72 : 1)).join('') }));
+V.tired1 = tired(1); V.tired2 = tired(2); V.tired3 = tired(3);
 
-// 地面をすり抜けて落ちる
-function gFall(lt, tf, hy = 120) {
-  const s = Math.min(lt, tf), f = Math.max(0, lt - tf);
-  return world(s * 420) + hero(620, GROUND - hop(s) * (f ? 0 : 1) + f * f * 900) + hud(hy, 120);
+// ---- 4. ワイヤーを張る ----
+V.slump = t => {
+  const up = k(t, 3.4, .5, back), star = t > 4.2;
+  const scr = t < 1.9 ? codeScr(0, 0) : rect(0, 0, 560, 340, BG) + logo(t - 1.9, 45, 76, .7, INK);
+  return cam(lerp(1050, 1180, k(t, 1.9, 1.2, inout)), 500, lerp(1.3, 1.45, k(t, 1.9, 1.2, inout)), room(t, 0, { lit: t < 1.9 ? .3 : 1, scr,
+    dev: dev(t, { arm: up > .3 ? 'rest' : 'slump', lean: 130 * (1 - up), headY: 92 * (1 - up), tilt: 70 * (1 - up), tired: 3, eye: star ? 'star' : t > 3.2 ? 'wide' : 'closed', mouth: star ? 'grin' : t > 3.2 ? 'o' : 'flat' }),
+    over: (t < 1.8 ? at(1180, 600 - t * 30, circ(0, 0, 14, '#fff') + circ(22, -8, 18, '#fff'), .7 + t * .3, 0, .6 * clamp(1.8 - t)) : '') }));
+};
+const SET = [.5, 1.8, 3.1, 4.4];
+const four = Array(4).fill({});
+V.set = t => {
+  const i = Math.max(0, SET.filter(a => t >= a - .5).length - 1), u = t - SET[i], x = DOORS[i];
+  const hx = u < 0 ? lerp(i ? DOORS[i - 1] + 104 : x + 300, x - 104, inout(clamp((u + .5) / .5))) : lerp(x - 104, x + 104, inout(clamp((u - .3) / .4)));
+  const away = t > 5.4 ? -1100 * k(t, 5.4, .5, p => p * p) : 0;
+  return cam(lerp(960, 960, 1), 720, 1.3, app(t, { showDoors: 1, planks: four, wires: SET.map(a => ({ p: clamp((t - a) / .75), tau: t - a - .75 })), over: hand(hx, 826 + (i && u < 0 ? -90 * Math.sin(Math.PI * clamp((u + .5) / .5)) : 0) + away) }));
+};
+// 掛かったのに、本人は気づかない。いたずらを済ませて上機嫌で帰る
+const TRIPT = 2.6, X3 = DOORS[2];
+V.trip = t => {
+  let x = X3, o = {}, s = 1, y = FLOOR;
+  const inside = t < 1.8 || t > 8.9;
+  if (t < 1.8) { s = .8; y = FLOOR - 6; }
+  else if (t < TRIPT) { const p = clamp((t - 1.8) / .8); s = lerp(.8, 1, p); y = lerp(FLOOR - 6, FLOOR + 20, p); o = { walk: walk(t) * .7 }; }
+  else if (t < 3.8) { x = X3 - 170 * inout((t - TRIPT) / 1.2); y = FLOOR + 20; o = { walk: walk(t) * .6, mood: 'whistle', arm: 'swing', flip: 1 }; }
+  else if (t < 4.7) { x = lerp(X3 - 170, TILE, (t - 3.8) / .9); y = lerp(FLOOR + 20, FLOOR, (t - 3.8) / .9); o = { walk: walk(t), flip: 1 }; }
+  else if (t < 6.7) { x = TILE; o = { arm: 'up', tool: 1, look: .3 }; }
+  else if (t < 7.6) { x = TILE; o = { mood: 'laugh', arm: 'rub' }; }
+  else if (t < 8.9) { x = lerp(TILE, X3, (t - 7.6) / 1.3); o = { walk: walk(t), mood: 'whistle', arm: 'swing' }; }
+  else { s = lerp(1, .8, k(t, 8.9, .6)); o = { walk: walk(t), mood: 'whistle', arm: 'swing' }; }
+  const vis = t < 1.8 ? 0 : t > 8.9 ? 1 - k(t, 9.1, .5) : k(t, 1.8, .3);
+  const body = at(x, y, imp(t, o), s, 0, vis) + (t > .7 && t < 1.9 ? at(X3, FLOOR - 6, impEyes(t), .8, 0, k(t, .7, .2)) : '');
+  const zi = k(t, .9, 1.3, inout) * (1 - k(t, 4, .9, inout)), T = (t - 4.7) / 2, done = t > 6.3;
+  const planks = four.map((_, i) => { const p = clamp((T - .25 - (3 - i) * .12) / .25); return { x: p * (i % 2 ? 260 : -260), y: -Math.sin(Math.PI * p) * 230, r: p * 300 * (i % 2 ? 1 : -1), op: 1 - clamp((p - .7) / .3) }; });
+  const wires = [0, 1, 2, 3].map(i => ({ p: 1, trip: i == 2 && t >= TRIPT ? t - TRIPT : null }));
+  const front = !inside && t > 2.7;
+  return cam(lerp(1040, X3 - 60 * k(t, 2.6, .8, inout), zi), lerp(730, 770, zi), lerp(1.3, 2.1, zi), app(t, { night: 1, showDoors: 1, planks, wires, tile: { loose: done, rot: done ? 4 : 0 },
+    back: (t >= TRIPT ? glow(X3, 850, 260, SIG, .45) : '') + (front ? '' : body), mid: front ? body : '' }));
+};
+
+// ---- 5. 痕跡をたどる ----
+V.calm = t => {
+  const s = t > .5, scr = rect(0, 0, 560, 340, '#1B2430') + [0, 1, 2, 3].map(i => t > 1.3 + i * .15 ? at(100 + i * 120, 180, rect(-42, -4, 10, 44, BG) + rect(32, -4, 10, 44, BG) + line('M-37 -22H37', SIG, 5) + circ(-37, -22, 10, BG) + circ(37, -22, 10, BG), k(t, 1.3 + i * .15, .3, back)) : '').join('');
+  return cam(lerp(1080, 1230, k(t, 1.3, 1, inout)), 460, lerp(1.35, 1.5, k(t, 1.3, 1, inout)), room(t, 1, { scr, dev: dev(t, { arm: t > 1 ? 'type' : 'rest', eye: 'open', mouth: t > 1 ? 'smile' : 'flat', tired: 1, lean: 26 * k(t, 1.1) }), over: t < 1.5 ? report(t, .4, 1120, 190) : '' }));
+};
+const paw = (x, y, op) => at(x, y, ell(0, 0, 17, 8, '#9B78EA') + circ(16, -8, 4, '#9B78EA') + circ(20, 0, 4, '#9B78EA') + circ(-16, 7, 0, IMP), 1, 0, op);
+const LOOK = [.5, 2.5, 4.6];
+V.inspect = t => {
+  // 1 つ目、2 つ目は何も起きていない → この道は違う。3 つ目に跡がある
+  const i = t < 2.1 ? 0 : t < 4.2 ? 1 : 2, mv = i ? inout(clamp((t - [0, 2.1, 4.2][i]) / .5)) : 1;
+  let x = i ? lerp(DOORS[i - 1], DOORS[i], mv) : DOORS[0];
+  const tr = k(t, 6.6, 1.6, inout), found = t > 4.8, sx = lerp(x, (X3 + TILE) / 2, tr), r = lerp(190, 330, tr) + (found ? 0 : Math.sin(t * 3) * 4), sy = lerp(810, 780, tr);
+  let steps = ''; for (let j = 0; j < 7; j++) steps += t > 6.5 + j * .25 ? paw(X3 - 24 - j * 40, FLOOR + 14 + (j % 2) * 16, k(t, 6.5 + j * .25, .2)) : '';
+  const mark = a => t > a ? k(t, a, .3, back) : 0;
+  const ok = [1.4, 3.5].map((a, j) => mark(a) ? at(DOORS[j], 780, circ(0, 0, 44, BG) + line('M-20 2l14 16l28 -34', '#3E9C92', 12), mark(a)) : '').join('');
+  const dark = path(`M-200 -200H2120V1280H-200ZM${n1(sx - r)} ${n1(sy)}a${n1(r)} ${n1(r)} 0 1 0 ${n1(2 * r)} 0a${n1(r)} ${n1(r)} 0 1 0 ${n1(-2 * r)} 0Z`, '#0A0E30', `fill-rule="evenodd" opacity=".88"`);
+  const touch = i < 2 || !found, hx = x + 104, hy = 826 + (mv < 1 ? -80 * Math.sin(Math.PI * mv) : 0);
+  return cam(lerp(960, sx, .45), 740, 1.35, app(t, { showDoors: 1, tile: { loose: 1, rot: 4 }, front: steps,
+    wires: [0, 1, 2, 3].map(j => ({ p: 1, trip: j == 2 ? t + 1 : null, tau: j < 2 ? t - LOOK[j] - .3 > 0 ? t - LOOK[j] - .3 : 9 : 9 })), over: dark + ok + (touch ? hand(hx, hy) : hand(hx + 40 * k(t, 4.8), hy - 30 * k(t, 4.8) - 1000 * k(t, 5.6, .6, p => p * p))) + (found && t < 6.6 ? at(X3 - 10, 600, glyph(0, 50, '!', 170, SIG), k(t, 4.8, .3, back)) : '') }));
+};
+V.aha = t => cam(970, 470, 1.6 + .1 * k(t, 0, .3), room(t, 1, { dev: dev(t, { arm: t > .7 ? 'fist' : 'rest', eye: t < .6 ? 'wide' : 'star', mouth: t < .6 ? 'o' : 'grin', tired: 1 }), scr: codeScr(t, 0), over: pop(t, .1, 1060, 330, '!', 150, SIG) }));
+const BOLT = [[-88, 712], [88, 712], [-88, 876], [88, 876]];
+const plate = (n, dy = 0, sc = 1, shake = 0) => at(X3 + shake, 795 + dy, rect(-112, -112, 224, 218, '#B9C6C9', 14) + rect(-112, -112, 224, 20, '#DCE5E6', 10) + line('M-60 -40L60 60M60 -40L-60 60', '#98A8AB', 14) + BOLT.slice(0, n).map(([x, y]) => circ(x, y - 795, 13, '#4C605D') + line(`M${x - 6} ${y - 795}h12`, '#DCE5E6', 4)).join(''), sc);
+V.plug = t => {
+  const p = k(t, .4, .5, x => x * x * x), n = [1.3, 1.65, 2, 2.35].filter(a => t > a).length, fr = t > 3.6;
+  const pl = t < .9 ? plate(0, lerp(-760, 0, p), 1) : plate(n, 0, 1 + .05 * Math.exp(-9 * (t - .9)));
+  const b = BOLT[Math.min(3, n)], hy = t < .9 ? lerp(-60, 700, p) : 0;
+  const h = t < 1 ? hand(X3 + 60, hy) : t < 2.7 ? hand(X3 + b[0], b[1] - 16 - Math.abs(Math.sin((t - 1.3) * Math.PI / .35)) * 60) : t < 4 ? hand(lerp(X3, TILE, k(t, 2.7, .5)), fr ? DECK + 5 : lerp(400, DECK, k(t, 3, .6, x => x * x)), t > 3 && !fr ? at(0, 6, rect(-59, 0, 118, 50, '#3E9C92') + rect(-59, 0, 118, 12, '#8FE0CF')) : '') : hand(TILE, DECK - 1100 * k(t, 4.1, .5, x => x * x));
+  const sp = t > 3.6 ? [0, 1, 2, 3, 4].map(i => at(TILE + (i - 2) * 60, DECK - 60 - (i % 2) * 40 - 30 * k(t, 3.6, .6), path('M0 -18L5 -5L18 0L5 5L0 18L-5 5L-18 0L-5 -5Z', YEL), k(t, 3.6 + i * .08, .3, back) * (1 - k(t, 4.4, .4)))).join('') : '';
+  return cam(lerp(X3 - 60, 1040, k(t, 2.7, .7, inout)), 730, lerp(1.55, 1.35, k(t, 2.7, .7, inout)), app(t, { showDoors: 1, plate: t >= .9 ? pl : '', tile: fr ? { fresh: 1 } : { loose: 1, rot: 4, dy: t > 3.1 ? 900 * (t - 3.1) ** 2 : 0 }, wires: [0, 1, 2, 3].map(i => ({ p: i == 2 && t >= .9 ? 0 : 1, trip: i == 2 ? t + 2 : null })), over: (t < .9 ? pl : '') + sp + h }));
+};
+
+// ---- 6. もう入れない。でも、ヤツは捕まらない ----
+const BONK = [.6, 1.2, 2];
+V.bonk = t => {
+  const a = BONK.filter(b => t >= b).pop(), e = a == null ? 9 : t - a, sh = 10 * Math.exp(-9 * e) * Math.sin(e * 90);
+  const lines = e < .25 ? [-1, 1].map(i => line(`M${X3 + i * 140} 740l${i * 44} -24M${X3 + i * 146} 800h${i * 50}`, '#fff', 10)).join('') : '';
+  return cam(X3 - 60 + sh * .4, 760, 1.6, app(t, { night: 1, showDoors: 1, plate: plate(4, 0, 1, sh), tile: { fresh: 1 }, wires: [0, 1, 2, 3].map(i => ({ p: i == 2 ? 0 : 1 })), mid: lines }));
+};
+V.leave = t => {
+  let x = 1102, y = 508, o;
+  if (t < .5) { y = 508 + 190 * (1 - k(t, 0, .4, back)); o = { mood: 'oops', arm: 'up' }; }
+  else if (t < 1.3) o = { mood: 'oops', arm: 'rub', look: -.5 };
+  else if (t < 2.1) { y = 508 - Math.abs(Math.sin(t * 14)) * 20; o = { mood: 'mad', arm: 'hips' }; }
+  else if (t < 2.9) o = { mood: 'whistle', arm: 'shrug', look: 1 };
+  else if (t < 3.5) { const p = (t - 2.9) / .6; x = lerp(1102, 1480, p); y = lerp(508, 610, p) - Math.sin(Math.PI * p) * 150; o = { arm: 'up', mood: 'whistle' }; }
+  else { x = 1480 + (t - 3.5) * 230; y = t < 5 ? 610 : 610 + 500 * (t - 5) ** 2; o = { mood: 'whistle', arm: 'swing', walk: walk(t) }; }
+  const f = at(x, y, imp(t, o)), chim = rect(1060, 534, 84, 36, '#2B3574') + rect(1048, 508, 108, 26, '#36428A');
+  const notes = t > 3.6 ? [0, 1].map(i => { const u = ((t - 3.6) * .8 + i / 2) % 1; return at(x + 60 + u * 60, y - 190 - u * 90, glyph(0, 0, '♪', 60, LIME), 1, 0, Math.min(1, 3 * (1 - u))); }).join('') : '';
+  const z = lerp(1.5, 1, k(t, 2.9, .8, inout));
+  return cam(lerp(1040, 960, k(t, 2.9, .8, inout)), lerp(460, 540, k(t, 2.9, .8, inout)), z, town(t, { in: t < .4 ? clip(0, 0, 1920, 508, f) + chim : f + notes }));
+};
+V.goal = t => {
+  const p = clamp(t / 2), x = lerp(330, 1560, p), h = t > 2 ? Math.abs(Math.sin((t - 2) * 8)) * 60 : Math.abs(Math.sin(t * 8)) * 40;
+  return cam(960, 540, 1.04, app(t, { tile: { fresh: 1 }, plate: plate(4), wires: [0, 1, 2, 3].map(i => ({ p: i == 2 ? 0 : 1 })), showDoors: 1, heroX: x, heroY: -h, heroO: { happy: 1 }, over: confetti(t - 2, 1500, 480, 60) }));
+};
+V.sleep2 = t => cam(560, 520, lerp(1.5, 1.35, clamp(t / 4)), room(t, 0, { bed: { mouth: 'grin' }, over: zzz(t) + clip(606, 326, 248, 138, at(620 + t * 55, 452 - Math.abs(Math.sin(t * 6)) * 4, imp(t, { walk: walk(t), mood: 'whistle', arm: 'swing' }), .36)) }));
+V.end = t => rect(0, 0, 1920, 1080, INK) + logo(t - .3, 278, 190, 2, BG) + (t > 2 ? at(960, 860, glyph(0, 0, 'github.com/Cj-bc/tripwire', 60, BG), 1, 0, k(t, 2, .6)) : '');
+
+// 昼夜や場所が大きく変わるところは、ゲームらしく円で閉じて開く
+const IRIS = { sleep: [560, 640], night: [300, 560], prank1: [960, 800], play: [960, 560], report: [900, 560], prank2: [960, 800], slump: [1000, 640], set: [960, 700], trip: [1200, 780], fall5: [960, 540], bonk: [1300, 780], goal: [500, 500], sleep2: [560, 560], end: [960, 440] };
+const CUTS = [];
+{ let a = 0; TIMELINE.forEach(([name, d]) => { CUTS.push([name, a, d]); a += d; }); }
+const DURATION = CUTS.reduce((s, c) => s + c[2], 0);
+function iris(p, [x, y]) {
+  const r = 1500 * p;
+  return p >= 1 ? '' : path(`M0 0H1920V1080H0ZM${n1(x - r)} ${y}a${n1(r)} ${n1(r)} 0 1 0 ${n1(2 * r)} 0a${n1(r)} ${n1(r)} 0 1 0 ${n1(-2 * r)} 0Z`, '#0B1016', 'fill-rule="evenodd"');
 }
-// トゲに当たってスコアが負になる
-function gScore(lt, th, hy = 120) {
-  const s = Math.min(lt, th), hit = lt >= th, sx = 675 + (th - s) * 420, e = lt - th;
-  const pop = hit ? 1 + .5 * Math.exp(-6 * e) : 1;
-  return world(s * 420)
-    + `<path d="M${sx} ${GROUND}l40 -90l40 90l40 -90l40 90Z" fill="${INK}"/>`
-    + hero(620 - (hit ? 70 * k(lt, th, .4) : 0), GROUND, hit ? .18 * Math.exp(-5 * e) : 0)
-    + tx(80, hy, 'SCORE', 44) + g(`translate(268 ${hy}) scale(${pop})`, tx(0, 0, hit ? '-10' : '40', 64, { fill: hit ? SIG : INK }));
-}
-// タイトル画面に一瞬プレイヤーが映る
-function gTitle(lt, tv, dur = .22) {
-  const on = (lt >= tv && lt < tv + dur) || (lt >= tv + dur + .12 && lt < tv + dur + .24);
-  return world(0) + tx(960, 480, 'BLOCK RUN', 170, { a: 'middle' })
-    + (Math.floor(lt * 2) % 2 ? '' : tx(960, 610, 'PRESS START', 52, { a: 'middle', w: 700 }))
-    + (on ? hero(1480, GROUND) : '');
-}
-// ゲーム画面を横長の窓に切り出す
-const panel = (c, y0 = 170) => clip(90, 70, 1740, 620, g(`translate(90 70) scale(.90625) translate(0 ${-y0})`, c), 24);
-
-// ---- 場面 ----
-const S = [];
-const scene = (a, b, f) => S.push([a, b, f]);
-
-scene(0, 6, t => gFall(t + .2, 3.2)
-  + (t < 3 ? head(t, .4, 80, 340, 'いつものテストプレイ。', 120) : '')
-  + head(t, 4.2, 80, 340, '……いま、落ちた？', 150));
-
-const missed = [
-  [6, 8.6, 'なかなか再現しないバグ', lt => gFall(lt, 1, 270)],
-  [8.6, 11.2, '直したはずの不具合', lt => gScore(lt + .2, 1.2, 270)],
-  [11.2, 14, '気のせいかもしれない違和感', lt => gTitle(lt, 1)],
-];
-missed.forEach(([a, b, s, f], i) => scene(a, b, t => rect(0, 0, 1920, 1080, BG)
-  + panel(f(t - a), i == 2 ? 240 : 170) + head(t, a + .1, 90, 880, s, 128)));
-
-scene(14, 18, t => {
-  const lt = t - 14;
-  let c = rect(0, 0, 1920, 1080, BG);
-  [gFall(lt, 1.2), gScore(lt, 2), gTitle(lt, 2.8)].forEach((x, i) => {
-    c += clip(90 + i * 590, 560, 560, 315, g(`translate(${90 + i * 590} 560) scale(${560 / 1920})`, x), 16);
-  });
-  return c + head(t, 14.1, 90, 260, '見ていない時にも、それは起きる。', 112)
-    + head(t, 15.2, 90, 400, 'ずっと画面を見張っているわけにはいかない。', 56, { w: 400 });
-});
-
-scene(18, 26, t => {
-  // 60fps × 4 秒 = 240 フレーム、3 条件で 720 回
-  const n = Math.floor(clamp((t - 20) / 4) * 240);
-  let c = rect(0, 0, 1920, 1080, BG) + head(t, 18.1, 90, 210, 'Update() に条件を書き足す？', 112);
-  ['落下していない？', 'スコアは負じゃない？', 'タイトルに映ってない？'].forEach((s, r) => {
-    const y = 330 + r * 145;
-    if (t > 19.2 + r * .15) c += tx(90, y, s, 40, { op: k(t, 19.2 + r * .15) });
-    let d = '';
-    for (let i = 0; i < n; i++) d += `M${90 + (i >> 1) * 14.5} ${y + 22 + (i & 1) * 28}h10v22h-10z`;
-    c += `<path d="${d}" fill="${INK}"/>`;
-  });
-  if (t > 20) c += tx(90, 1000, `確認 ${n * 3} 回`, 72) + tx(560, 1000, '3 条件 × 60fps × 4 秒', 40, { w: 400 });
-  return c + head(t, 22.4, 90, 870, '関係ない場面でも、毎フレーム全部を確かめ続ける。', 72);
-});
-
-scene(26, 32, t => {
-  let c = rect(0, 0, 1920, 1080, BG);
-  if (t < 28.4) return c + head(t, 26.2, 90, 500, '起きてほしくないことに、', 144) + head(t, 27.1, 90, 700, 'ワイヤーを張る。', 144);
-  return c + logo(t, 28.4, 278, 190, 2, INK) + head(t, 30.1, 960, 850, 'Unity のための、異常を知らせるパッケージ', 60, { a: 'middle' });
-});
-
-// 仕組み: リポジトリの EventTripwire のサンプルを短くしたもの
-const CODE = [
-  [0, 'sealed class ScoreNeverNegative : EventTripwire<int>'],
-  [0, '{'],
-  [1, '    public override string Id => "score.negative";'],
-  [1, '    public override TripwireKind Kind => TripwireKind.RegressionWatch;'],
-  [1, '    public override string Description => "スコアが負になっている";'],
-  [0, ''],
-  [2, '    protected override void Subscribe(Action<int> h) => _score.Changed += h;'],
-  [2, '    protected override void Unsubscribe(Action<int> h) => _score.Changed -= h;'],
-  [0, ''],
-  [3, '    protected override void OnNext(int value) => Set(value < 0, $"score={value}");'],
-  [0, '}'],
-];
-scene(32, 44, t => {
-  const step = t < 34.4 ? 0 : t < 37.4 ? 1 : t < 40.4 ? 2 : 3;
-  let c = rect(0, 0, 1920, 1080, INK) + head(t, 32.1, 90, 170, '見張りたい異常ごとに、クラスを 1 つ。', 88, { fill: BG });
-  CODE.forEach(([gr, s], i) => {
-    const on = step == 0 || gr == step, y = 290 + i * 52;
-    const hl = esc(s).replace(/(\$?"[^"]*")/g, `<tspan fill="${on ? YEL : ''}">$1</tspan>`).replace('value &lt; 0', `<tspan fill="${on ? SIG : ''}">value &lt; 0</tspan>`);
-    c += tx(90, y, on ? hl : esc(s), 36, { m: 1, raw: 1, fill: BG, op: k(t, 32.6 + i * .06, .3) * (on ? 1 : .32) });
-  });
-  c += tx(1830, 830, '※ フィールドとコンストラクタは省略', 28, { a: 'end', fill: BG, w: 400, op: .7 * k(t, 33.4) });
-  const note = ['', '何が異常なのかを、言葉で残す', '値の変化を知らせるイベントにつなぐ', '異常の条件を書く。これで完成'][step];
-  if (step) c += head(t, 34.4 + (step - 1) * 3, 90, 985, note, 84, { fill: BG });
-  return c;
-});
-
-// デモ: スコア 0 の高さにワイヤーが張ってある
-const PUSH = [[45.4, 30], [46.6, 50], [47.8, 20], [49.4, -10], [50.9, -25], [52.4, 20]];
-const TRIP = 49.4, CLEAR = 52.4;
-const logLine = (ev, id, desc, kind, fr, msg) => `[Tripwire:${ev}] [${id}] ${desc} (kind=${kind}, frame=${fr}) — ${msg}`;
-scene(44, 54, t => {
-  const tripped = t >= TRIP && t < CLEAR, Y0 = 520, yOf = v => Y0 - 30 - v * 4.6;
-  let i = -1; while (i + 1 < PUSH.length && t >= PUSH[i + 1][0]) i++;
-  const xs = j => 330 + j * 252;
-  let c = rect(0, 0, 1920, 1080, tripped ? SIG : BG), y = null, x = 0, v = 0;
-  // 届くまでの .35 秒で次の値へ動く
-  if (t > 45) {
-    const j = clamp(PUSH.findIndex(p => t < p[0]), -1, 9), n = j < 0 ? PUSH.length - 1 : j;
-    const [pt, pv] = PUSH[n], p = clamp((t - pt + .35) / .35);
-    const from = n ? [xs(n - 1), PUSH[n - 1][1]] : [xs(0) - 200, 30], e = inout(p);
-    x = lerp(from[0], xs(n), e); v = lerp(from[1], pv, e); y = yOf(v) - Math.sin(Math.PI * e) * 40;
-  }
-  const c1 = tripped ? BG : SIG, d = y == null ? 0 : Math.max(0, y + 30 - Y0);
-  // 支柱とワイヤー
-  c += rect(147, Y0 + 40, 26, 160, INK) + rect(1747, Y0 + 40, 26, 160, INK);
-  c += wire(160, 160 + 1600 * k(t, 44.3, .5, inout), Y0, { c: c1, w: 10, pull: { x, d }, tau: t > CLEAR - .3 ? t - (CLEAR - .3) : t - 44.8 });
-  c += circ(160, Y0, 22, INK) + (t > 44.8 ? circ(1760, Y0, 22, INK) : '');
-  c += tx(200, Y0 + 60, 'score = 0', 34, { m: 1 });
-  PUSH.slice(0, i + 1).forEach((p, j) => { if (j < i) c += circ(xs(j), yOf(p[1]), 9, INK); });
-  if (y != null) c += circ(x, y, 30, INK) + (i >= 0 && v === PUSH[i][1] ? (v < 0 ? tx(x, y - 52, PUSH[i][1], 64, { a: 'middle' }) : tx(x + 48, y + 20, PUSH[i][1], 64)) : '');
-  const h = t < TRIP ? [44.2, '値が変わった時だけ、条件を見る。'] : t < 50.9 ? [TRIP, '越えた瞬間に、知らせる。'] : t < CLEAR ? [50.9, '異常が続いても、同じ記録は増えない。'] : [CLEAR, '正常に戻ったことも、残る。'];
-  c += head(t, h[0], 90, 170, h[1], 92);
-  // ログ
-  c += rect(0, 790, 1920, 290, INK) + tx(90, 860, 'wire.OnTripwireActivated += r => Debug.Log(r);', 32, { m: 1, fill: BG, op: .7 });
-  const L = (at, ...a) => t >= at ? tx(90 - 30 * (1 - k(t, at, .3)), a[0], logLine(...a.slice(1)), 32, { m: 1, fill: a[1] == 'Tripped' ? '#FF8A66' : BG }) : '';
-  return c + L(TRIP, 935, 'Tripped', 'score.negative', 'スコアが負になっている', 'RegressionWatch', 2964, 'score=-10')
-    + L(CLEAR, 1005, 'Cleared', 'score.negative', 'スコアが負になっている', 'RegressionWatch', 3144, 'score=20');
-});
-
-// フェーズごとの Arm / Disarm
-scene(54, 62, t => {
-  const X = [640, 1000, 1540, 1830], T0 = 55.6, T1 = 60.4, ph = lerp(X[0], X[3], clamp((t - T0) / (T1 - T0))), tOf = x => T0 + (x - X[0]) / (X[3] - X[0]) * (T1 - T0);
-  let c = rect(0, 0, 1920, 1080, BG) + head(t, 54.1, 90, 210, '関係のある場面だけ、張っておく。', 112);
-  ['タイトル', 'プレイ', '結果'].forEach((s, i) => {
-    const on = ph >= X[i] && ph < X[i + 1] && t > T0;
-    c += rect(X[i] + 3, 310, X[i + 1] - X[i] - 6, 76, on ? INK : '#C8D2CC') + tx(X[i] + 26, 363, s, 40, { fill: on ? BG : INK });
-  });
-  [['タイトルに映り込み', 0, [.3, .75]], ['ワールド外へ落下', 1, [.15, .3, .5, .66, .85]], ['スコアが負', 1, [.22, .58, .8]]].forEach(([s, p, pushes], r) => {
-    const y = 510 + r * 135, a = X[p] + 30, b = X[p + 1] - 30, on = tOf(X[p]), off = tOf(X[p + 1]);
-    c += tx(90, y + 14, s, 46);
-    const armed = t >= on && t < off, col = armed ? INK : '#B3C0B9';
-    c += rect(a - 9, y + 26, 18, 44, col) + rect(b - 9, y + 26, 18, 44, col);
-    const last = pushes.map(q => tOf(lerp(a, b, q))).filter(q => q <= t).pop() ?? on;
-    if (armed) c += wire(a, lerp(a, b, k(t, on, .3, inout)), y, { tau: t - Math.max(last, on + .25), amp: 12 });
-    pushes.forEach(q => { const x = lerp(a, b, q); if (armed && t >= tOf(x)) c += circ(x, y - 34, 11 * k(t, tOf(x), .25, back), INK); });
-    c += circ(a, y, 14, col) + circ(b, y, 14, col);
-  });
-  if (t > T0 && t < T1 + .4) c += rect(ph - 3, 300, 6, 580, INK);
-  return c + head(t, 57.2, 90, 985, 'Arm() で張り、Disarm() で外す。毎フレームの巡回はなし。', 60);
-});
-
-scene(62, 64, t => rect(0, 0, 1920, 1080, BG) + head(t, 62.1, 90, 610, 'こんな時に、張ってください。', 128));
-
-const caught = [
-  [64, 'なかなか再現しないバグの、待ち伏せに。', 'KnownIssue', lt => gFall(lt, 1, 270), 170, 1.55, 652,
-    ['player.fell', 'プレイヤーがワールド外に落下している', 1482, 'y=-10.4']],
-  [68, '直したはずの不具合の、再発検知に。', 'RegressionWatch', lt => gScore(lt, 1.4, 270), 170, 1.4, 380,
-    ['score.negative', 'スコアが負になっている', 5210, 'score=-10']],
-  [72, '気のせいかもしれない違和感の、確認に。', 'Unconfirmed', lt => gTitle(lt, 1.4), 240, 1.4, 1431,
-    ['title.player-visible', 'タイトル画面にプレイヤーが表示されている', 96, 'visible=true']],
-];
-caught.forEach(([a, s, kind, f, y0, tt, px, rec]) => scene(a, a + 4, t => {
-  const lt = t - a, on = lt >= tt, e = lt - tt;
-  let c = rect(0, 0, 1920, 1080, on ? SIG : BG) + panel(f(lt), y0);
-  const d = on ? 58 * k(lt, tt, .12) * (1 - k(lt, tt + .25, .12)) : 0;
-  c += rect(80, 762, 20, 50, INK) + rect(1820, 762, 20, 50, INK)
-    + wire(90, 1830, 735, { c: on ? BG : SIG, w: 10, pull: { x: px, d }, tau: on ? e - .37 : lt, amp: on ? 24 : 8 })
-    + circ(90, 735, 18, INK) + circ(1830, 735, 18, INK);
-  c += head(t, a + .1, 130, 890, s, 82);
-  if (on) c += logLine('Tripped', rec[0], rec[1], kind, rec[2], rec[3]).split(/ (?=\(kind)/)
-    .map((l, i) => tx(130, 972 + i * 54, l, 40, { m: 1, op: k(lt, tt + i * .06, .25) })).join('');
-  return c;
-}));
-
-scene(76, 84, t => {
-  const c = rect(0, 0, 1920, 1080, INK);
-  if (t < 78.2) return c + head(t, 76.1, 90, 610, '見張りは、ワイヤーに任せて。', 128, { fill: BG });
-  return c + logo(t, 78.2, 278, 150, 2, BG)
-    + head(t, 79.8, 960, 810, 'github.com/Cj-bc/tripwire', 68, { a: 'middle', fill: BG })
-    + head(t, 80.2, 960, 910, 'Unity パッケージ ／ R3 拡張あり ／ v0.0.1 開発中', 42, { a: 'middle', fill: BG, w: 400 });
-});
-
 function frame(t) {
   clipId = 0;
-  const s = S.find(([a, b]) => t >= a && t < b) || S[S.length - 1];
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080">${s[2](t)}</svg>`;
+  let i = CUTS.findIndex(c => t < c[1] + c[2] - 1e-6); if (i < 0) i = CUTS.length - 1;
+  const [name, a, d] = CUTS[i], u = t - a, next = CUTS[i + 1];
+  let c = V[name](u, d);
+  if (IRIS[name] && u < .4) c += iris(inout(u / .4), IRIS[name]);
+  if (next && IRIS[next[0]] && d - u < .35) c += iris(inout((d - u) / .35), IRIS[next[0]]);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080">${c}</svg>`;
 }
