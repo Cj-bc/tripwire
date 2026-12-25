@@ -44,6 +44,6 @@ await browser.close();
 writeFileSync(path.join(tmp, 'list.txt'), parts.map(p => `file '${p}'`).join('\n'));
 run('python3', [path.join(here, 'audio.py'), path.join(tmp, 'audio.wav')]);
 run('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', path.join(tmp, 'list.txt'), '-i', path.join(tmp, 'audio.wav'),
-  '-c:v', 'copy', '-af', 'volume=1.5dB,alimiter=limit=0.7:level=false', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', out]);
+  '-c:v', 'copy', '-af', 'lowpass=f=12000,lowpass=f=12000,alimiter=limit=0.6:level=false', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', out]);
 rmSync(tmp, { recursive: true });
 console.log(out);
