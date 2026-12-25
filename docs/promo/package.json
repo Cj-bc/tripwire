@@ -1,0 +1,10 @@
+{
+  "name": "tripwire-promo",
+  "private": true,
+  "type": "module",
+  "scripts": { "render": "node render.mjs" },
+  "dependencies": {
+    "@fontsource/line-seed-jp": "^5.0.0",
+    "playwright": "^1.50.0"
+  }
+}
